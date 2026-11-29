@@ -500,7 +500,29 @@
     let globalMedia = [];
     try { globalMedia = await getMedia('global'); } catch (error) { console.warn('Global personnel media unavailable:', error); }
     document.querySelectorAll('#public-team-positions').forEach(container => {
-      const icons = ['GM','R','SC','FC','BD','GG','P'];
+      const positionInitials = position => {
+        const title = String(position || '').trim().toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+        const known = {
+          'ceo':'CEO',
+          'chief executive officer':'CEO',
+          'general manager':'GM',
+          'reception and manager':'RM',
+          'reception manager':'RM',
+          'operations manager':'OM',
+          'head swimming coach':'HSC',
+          'swimming coach':'SC',
+          'assistant swimming coach':'ASC',
+          'head chef':'HC',
+          'waitstaff':'WS',
+          'waiter':'WS',
+          'waitress':'WS',
+          'website manager':'WM'
+        };
+        if (known[title]) return known[title];
+        const words = title.split(' ').filter(Boolean);
+        if (!words.length) return 'KC';
+        return words.length === 1 ? words[0].slice(0, 2).toUpperCase() : words.map(word => word[0]).join('').slice(0, 3).toUpperCase();
+      };
       const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
         '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
       }[char]));
@@ -511,7 +533,7 @@
         const image = safeUrl(managedPortrait?.url || row.public_avatar_url) || '';
         const photo = image
           ? '<img class="team-card-photo" src="' + escapeHtml(image) + '" alt="' + name + '" loading="lazy" decoding="async">'
-          : '<div class="team-card-placeholder">' + icons[i % icons.length] + '</div>';
+          : '<div class="team-card-placeholder">' + escapeHtml(positionInitials(row.position)) + '</div>';
         return '<article class="card team-profile-card" tabindex="0" role="button" aria-label="View profile of ' + name + '" data-team-profile-index="' + i + '">' +
           '<div class="card-body">' + photo +
           '<div class="eyebrow">' + role + '</div>' +
