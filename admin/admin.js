@@ -429,8 +429,8 @@ function editSwimmingSlot(row){
 function normalizeWhatsAppNumber(value){
   let digits=String(value??'').trim().replace(/[^0-9]/g,'');
   if(!digits)return '';
-  const raw=String(value??'').trim();
-  if(raw.startsWith('00'))digits=digits.replace(/^00/,'');
+  if(digits.startsWith('00'))digits=digits.slice(2);
+  if(digits.startsWith('2560'))digits='256'+digits.slice(4);
   else if(digits.startsWith('0'))digits='256'+digits.slice(1);
   else if(digits.length===9)digits='256'+digits;
   return /^[1-9][0-9]{7,14}$/.test(digits)?digits:'';
