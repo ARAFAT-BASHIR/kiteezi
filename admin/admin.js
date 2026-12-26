@@ -423,14 +423,26 @@ function editSwimmingSlot(row){
   $('#swimSlotForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget);const body={day_of_week:Number(f.get('day')),start_time:f.get('start'),end_time:f.get('end'),active:true,updated_at:new Date().toISOString()};try{if(row)await api('/rest/v1/swimming_timetable?id=eq.'+encodeURIComponent(row.id),{method:'PATCH',body:JSON.stringify(body)});else await api('/rest/v1/swimming_timetable',{method:'POST',body:JSON.stringify(body)});$('#modal').classList.remove('open');await loadSwimmingTimetable();}catch(err){msg(err)}};
   $('#modal').classList.add('open');
 }
+// Convert common phone-number writing styles to WhatsApp's international digits-only format.
+// Numbers entered in Uganda's local format are converted to country code 256.
+// Numbers already carrying an international country code keep that country code.
+function normalizeWhatsAppNumber(value){
+  let digits=String(value??'').trim().replace(/[^0-9]/g,'');
+  if(!digits)return '';
+  const raw=String(value??'').trim();
+  if(raw.startsWith('00'))digits=digits.replace(/^00/,'');
+  else if(digits.startsWith('0'))digits='256'+digits.slice(1);
+  else if(digits.length===9)digits='256'+digits;
+  return /^[1-9][0-9]{7,14}$/.test(digits)?digits:'';
+}
 async function loadInquiries(){
   const rows=await api('/rest/v1/inquiries?select=*&order=created_at.desc');
   const allowed=inquiryTypesForRole();
   const visible=allowed===null?rows:rows.filter(x=>allowed.includes(x.inquiry_type));
   $('#inquiriesTable').innerHTML=visible.length?'<table><tr><th>Received</th><th>Customer</th><th>Contact</th><th>Type</th><th>Question</th><th>Status</th><th>Reply</th></tr>'+
     visible.map(x=>{
-      const num=String(x.contact_number||'').replace(/[^0-9+]/g,'');
-      const wa=num.replace(/^\+/,'');
+      const num=String(x.contact_number||'').trim();
+      const wa=normalizeWhatsAppNumber(num);
       const msgText=encodeURIComponent('Hello '+String(x.customer_name||'')+', this is Kiteezi Recreational Center regarding your enquiry: '+String(x.message||''));
       const deleteBtn=profile?.role==='owner'?'<button class="btn danger" data-delete-inquiry="'+x.id+'">Delete</button> ':'';return '<tr data-inquiry-row="'+x.id+'"><td>'+esc(new Date(x.created_at).toLocaleString())+'</td><td>'+esc(x.customer_name)+'</td><td>'+esc(x.contact_number)+'<br><small>'+esc(x.contact_method)+'</small></td><td>'+esc(x.inquiry_type)+'</td><td>'+esc(x.message)+'</td><td>'+deleteBtn+'<select data-inquiry-status="'+x.id+'"><option '+(x.status==='new'?'selected':'')+'>new</option><option '+(x.status==='in_progress'?'selected':'')+'>in_progress</option><option '+(x.status==='replied'?'selected':'')+'>replied</option><option '+(x.status==='closed'?'selected':'')+'>closed</option></select></td><td><div class="actions"><a class="btn" href="https://wa.me/'+wa+'?text='+msgText+'" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="tel:'+num+'">Call</a></div></td></tr>';
     }).join('')+'</table>':'<div class="state">No inquiries for your role.</div>';
@@ -837,7 +849,7 @@ async function cancelBooking(id){
   const customer=row?.customers?.name||'',phone=row?.customers?.phone||'';
   modal('Cancel booking','<form id="cancelBookingForm" class="form"><p>Choose the mandatory cancellation reason.</p><select name="reason" required>'+reasons.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select><label><input type="checkbox" name="whatsapp" checked> Open WhatsApp with the cancellation reason after cancelling</label><textarea name="message" rows="4">'+esc('Hello '+customer+', your Kiteezi Recreational Center booking has been cancelled. Reason: '+reasons[0]+'.')+'</textarea><button type="submit" class="btn btn-dark">Cancel booking</button></form>');
   const form=$('#cancelBookingForm');form.querySelector('[name=reason]').onchange=()=>{const r=form.querySelector('[name=reason]').value;form.querySelector('[name=message]').value='Hello '+customer+', your Kiteezi Recreational Center booking has been cancelled. Reason: '+r+'.';};
-  form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),reason=String(fd.get('reason')||''),useWa=fd.get('whatsapp')==='on',textMessage=String(fd.get('message')||'').trim();try{await api('/rest/v1/rpc/admin_cancel_booking',{method:'POST',body:JSON.stringify({p_booking_id:id,p_reason:reason})});closeModal();await loadBookings();if(useWa){const digits=String(phone||'').replace(/\D/g,'');const canonical=/^07[0-9]{8}$/.test(digits)?'256'+digits.slice(1):/^7[0-9]{8}$/.test(digits)?'256'+digits:/^256[0-9]{9}$/.test(digits)?digits:'';if(canonical)window.location.href='https://wa.me/'+canonical+'?text='+encodeURIComponent(textMessage);else alert('Booking cancelled. WhatsApp was not opened because the customer phone number is not a valid international number.');}}catch(err){msg(err);}};
+  form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),reason=String(fd.get('reason')||''),useWa=fd.get('whatsapp')==='on',textMessage=String(fd.get('message')||'').trim();try{await api('/rest/v1/rpc/admin_cancel_booking',{method:'POST',body:JSON.stringify({p_booking_id:id,p_reason:reason})});closeModal();await loadBookings();if(useWa){const canonical=normalizeWhatsAppNumber(phone);if(canonical)window.location.href='https://wa.me/'+canonical+'?text='+encodeURIComponent(textMessage);else alert('Booking cancelled. WhatsApp was not opened because the customer phone number is not a valid international number.');}}catch(err){msg(err);}};
   $('#modal').classList.add('open');
 }
 async function deleteBusinessRecord(type,id,after){
@@ -929,14 +941,10 @@ async function handleBookingActionClick(e){
     button.textContent=original;
   }
 }
-function openWhatsApp(phone,textMessage){const raw=String(phone||'').trim();let digits=raw.replace(/\D/g,'');if(digits.startsWith('00'))digits=digits.slice(2);if(digits.startsWith('0'))digits='256'+digits.slice(1);if(!digits.startsWith('256')&&digits.length===9)digits='256'+digits;if(!/^2567\d{8}$/.test(digits)){msg(new Error('This booking does not have a valid Uganda WhatsApp number.'));return false;}window.location.href='https://wa.me/'+digits+'?text='+textMessage;return true}
+function openWhatsApp(phone,textMessage){const digits=normalizeWhatsAppNumber(phone);if(!digits){msg(new Error('This phone number cannot be used as a WhatsApp international number. Check the country code and number of digits.'));return false;}window.location.href='https://wa.me/'+digits+'?text='+textMessage;return true}
 async function setBookingAndWhatsApp(id,status,payment,wa,textMessage){
-  const raw=String(wa||'').trim();
-  let digits=raw.replace(/\D/g,'');
-  if(digits.startsWith('00'))digits=digits.slice(2);
-  if(digits.startsWith('0'))digits='256'+digits.slice(1);
-  if(!digits.startsWith('256')&&digits.length===9)digits='256'+digits;
-  if(!/^2567\d{8}$/.test(digits)){msg(new Error('This booking does not have a valid Uganda WhatsApp number.'));return}
+  const digits=normalizeWhatsAppNumber(wa);
+  if(!digits){msg(new Error('This phone number cannot be used as a WhatsApp international number. Check the country code and number of digits.'));return}
   try{await setBookingStatus(id,status,payment)}catch(e){msg(e);return}
   window.location.href='https://wa.me/'+digits+'?text='+textMessage;
 }
@@ -1311,18 +1319,9 @@ async function loadOrders(){
   const byOrder={};progress.forEach(x=>(byOrder[x.order_id]??=[]).push(x));
   const canGlobalComplete=hasPermission('orders.complete');
   const stationRows=(id)=>byOrder[id]||[];
-  const normalizePhone=value=>{
-    let v=String(value||'').trim().replace(/[^0-9+]/g,'');
-    if(v.startsWith('+'))return v;
-    if(v.startsWith('00'))return '+'+v.slice(2);
-    if(/^07[0-9]{8}$/.test(v))return '+256'+v.slice(1);
-    if(/^7[0-9]{8}$/.test(v))return '+256'+v;
-    if(/^256[0-9]{9}$/.test(v))return '+'+v;
-    return v? '+'+v : '';
-  };
   const waLink=(phone,text)=>{
-    const normalized=normalizePhone(phone),digits=normalized.replace(/^\+/,'');
-    return /^[1-9][0-9]{7,14}$/.test(digits)?'https://wa.me/'+digits+'?text='+encodeURIComponent(text):'';
+    const digits=normalizeWhatsAppNumber(phone);
+    return digits?'https://wa.me/'+digits+'?text='+encodeURIComponent(text):'';
   };
   const statusBox=$('#orderStatusTable');
   if(statusBox){
@@ -1431,17 +1430,12 @@ async function confirmOrderWithCocktailChoice(id,status,payment,phone,textMessag
   }catch(err){msg(err);}
 }
 async function setOrderAndWhatsApp(id,status,payment,phone,textMessage){
-  const normalized=String(phone||'').trim().replace(/[^0-9+]/g,'').replace(/^00/,'+');
-  let canonical=normalized;
-  if(/^07[0-9]{8}$/.test(canonical))canonical='+256'+canonical.slice(1);
-  else if(/^7[0-9]{8}$/.test(canonical))canonical='+256'+canonical;
-  else if(/^256[0-9]{9}$/.test(canonical))canonical='+'+canonical;
-  const digits=canonical.replace(/^\+/,'');
+  const digits=normalizeWhatsAppNumber(phone);
   try{
     await api('/rest/v1/rpc/admin_set_order_status',{method:'POST',body:JSON.stringify({p_order_id:id,p_status:status,p_payment_status:payment})});
     await loadOrders();
   }catch(err){msg(err);return}
-  if(!/^[1-9][0-9]{7,14}$/.test(digits)){
+  if(!digits){
     showAdminToast('Order updated','The order status was changed, but WhatsApp was not opened because the customer phone number is invalid.');
     return;
   }
@@ -1452,7 +1446,7 @@ async function adminCancelOrder(id,customer,phone){
   modal('Cancel order','<form id="adminCancelOrderForm" class="form"><p>Choose the mandatory cancellation reason.</p><select name="reason" required>'+reasons.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select><label><input type="checkbox" name="whatsapp" checked> Open WhatsApp with the cancellation reason after cancelling</label><textarea name="message" rows="4">'+esc('Hello '+customer+', your Kiteezi Recreational Center order has been cancelled. Reason: '+reasons[0]+'.')+'</textarea><button class="btn btn-dark" type="submit">Cancel Order</button></form>');
   const form=$('#adminCancelOrderForm');
   form.querySelector('[name=reason]').onchange=()=>{const r=form.querySelector('[name=reason]').value;form.querySelector('[name=message]').value='Hello '+customer+', your Kiteezi Recreational Center order has been cancelled. Reason: '+r+'.';};
-  form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),reason=String(fd.get('reason')||''),useWa=fd.get('whatsapp')==='on',messageText=String(fd.get('message')||'').trim();try{await api('/rest/v1/rpc/admin_cancel_order',{method:'POST',body:JSON.stringify({p_order_id:id,p_reason:reason})});closeModal();await loadOrders();if(useWa){const digits=String(phone||'').replace(/\D/g,'');const canonical=/^07[0-9]{8}$/.test(digits)?'256'+digits.slice(1):/^7[0-9]{8}$/.test(digits)?'256'+digits:/^256[0-9]{9}$/.test(digits)?digits:'';if(canonical)window.location.href='https://wa.me/'+canonical+'?text='+encodeURIComponent(messageText);else alert('Order cancelled. WhatsApp was not opened because the customer phone number is not a valid international number.');}}catch(err){msg(err);}};
+  form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),reason=String(fd.get('reason')||''),useWa=fd.get('whatsapp')==='on',messageText=String(fd.get('message')||'').trim();try{await api('/rest/v1/rpc/admin_cancel_order',{method:'POST',body:JSON.stringify({p_order_id:id,p_reason:reason})});closeModal();await loadOrders();if(useWa){const canonical=normalizeWhatsAppNumber(phone);if(canonical)window.location.href='https://wa.me/'+canonical+'?text='+encodeURIComponent(messageText);else alert('Order cancelled. WhatsApp was not opened because the customer phone number is not a valid international number.');}}catch(err){msg(err);}};
   $('#modal').classList.add('open');
 }
 async function printOrderReceipt(id){
